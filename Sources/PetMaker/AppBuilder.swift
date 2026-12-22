@@ -105,6 +105,7 @@ enum AppBuilder {
             "CFBundleVersion": "1",
             "LSMinimumSystemVersion": "13.0",
             "LSUIElement": true,
+            "CFBundleURLTypes": [["CFBundleURLName": "remote", "CFBundleURLSchemes": ["desktoppet"]]],   // 리모컨 열기
             "NSHighResolutionCapable": true,
             "NSCalendarsFullAccessUsageDescription": "오늘 일정을 보여 주려면 캘린더를 읽어야 합니다.",
             "NSCalendarsUsageDescription": "오늘 일정을 보여 주려면 캘린더를 읽어야 합니다.",

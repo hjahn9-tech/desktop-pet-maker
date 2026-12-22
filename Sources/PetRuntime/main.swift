@@ -33,6 +33,8 @@ final class Prefs {
         get { d.object(forKey: "speed") as? Double ?? 1.0 }
         set { d.set(newValue, forKey: "speed") }
     }
+    static var walk: Bool { d.object(forKey: "walk") as? Bool ?? true }   // 리모컨에서 바꿈
+    static var count: Int { min(max(d.object(forKey: "count") as? Int ?? 1, 1), 10) }   // 마리 수
     static var sleepWhileWorking: Bool {
         get { d.object(forKey: "sleepWhileWorking") as? Bool ?? true }
         set { d.set(newValue, forKey: "sleepWhileWorking") }
@@ -270,6 +272,7 @@ final class Pet {
     var until = Date()
     var dragging = false
     var features: [PetFeature] = []
+    var showsBadge = true         // ❗ 알림은 첫째만 띄운다
     let popover = NSPopover()
     let badge = Badge()
     private var lastBadge: String?
@@ -312,6 +315,13 @@ final class Pet {
         place()
     }
 
+    /// 화면에서 치우기 (마리 수를 줄일 때)
+    func remove() {
+        popover.performClose(nil)
+        bubble.window.orderOut(nil)
+        window.orderOut(nil)
+    }
+
     func set(_ a: Anim, _ seconds: Double) {
         anim = a; frame = 0; clock = 0
         until = Date().addingTimeInterval(seconds)
@@ -328,11 +338,8 @@ final class Pet {
 
     func clicked() {
         if popover.isShown { popover.performClose(nil); return }
+        if features.isEmpty { greet(); return }
         set(.happy, 1.4)
-        if features.isEmpty {
-            if let m = cfg.messages.filter({ !$0.isEmpty }).randomElement() { bubble.say(m, above: window.frame) }
-            return
-        }
         // 기능이 있으면 패널을 연다 (열면 「확인했음」 → ❗ 말풍선 지움)
         features.forEach { $0.refresh(); $0.markSeen() }
         if popover.contentViewController == nil {
@@ -344,6 +351,12 @@ final class Pet {
         popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
     }
 
+    /// 폴짝 뛰며 인사말
+    func greet() {
+        set(.happy, 1.4)
+        if let m = cfg.messages.filter({ !$0.isEmpty }).randomElement() { bubble.say(m, above: window.frame) }
+    }
+
     /// 기능이 알려 줄 게 있으면 폴짝 뛰며 말풍선
     func notify(_ text: String) {
         set(.happy, 1.4)
@@ -352,6 +365,7 @@ final class Pet {
 
     /// 기능들의 ❗ 알림을 모아 머리 위에 띄운다. 새로 뜨거나 바뀌면 폴짝 뛴다.
     func updateBadge() {
+        guard showsBadge else { return }
         let parts = features.compactMap { $0.badge }
         let t = parts.isEmpty ? nil : parts.joined(separator: " · ")
         if let t = t, t != lastBadge, !dragging { set(.happy, 1.4) }
@@ -370,6 +384,8 @@ final class Pet {
             if anim != .sleep { set(.sleep, 1e9) }
         } else if justStopped {
             set(.idle, 1.0)
+        } else if !Prefs.walk {
+            if anim != .idle { set(.idle, 1.0) }
         } else if Date() > until {
             if anim == .walk && Double.random(in: 0...1) < 0.35 {
                 set(.idle, Double.random(in: 1.5...4))
@@ -394,9 +410,15 @@ final class Pet {
 
 // MARK: - 앱
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    var pet: Pet!
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    var pet: Pet!                 // 첫째: 알림·메뉴를 맡는다
+    var extras: [Pet] = []        // 리모컨에서 늘린 나머지
+    var pets: [Pet] { [pet] + extras }
     var status: NSStatusItem!
+    lazy var remote = Remote(face: pet.rows[0][0], name: pet.cfg.name,
+                             onResize: { [weak self] in self?.pets.forEach { $0.resize() } },
+                             onPoke: { [weak self] in self?.pets.forEach { $0.greet() } })
+    var remoteOpen = false
     var last = CACurrentMediaTime()
     var working = true
 
@@ -452,8 +474,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let was = working
         let idle = idleSeconds
         if working, idle >= 5 { working = false } else if !working, idle < 1 { working = true }
-        let sleepy = Prefs.sleepWhileWorking
-        pet.tick(dt: dt, working: sleepy && working, justStopped: sleepy && was && !working)
+        let sleepy = Prefs.sleepWhileWorking && !(remoteOpen && remote.isOpen)   // 리모컨으로 바꾸는 동안엔 깨어 있기
+        syncCount()
+        for p in pets { p.tick(dt: dt, working: sleepy && working, justStopped: sleepy && was && !working) }
+    }
+
+    /// 설정한 마리 수에 맞춰 늘리거나 줄인다
+    func syncCount() {
+        while pets.count < Prefs.count {
+            let p = Pet(cfg: pet.cfg, rows: pet.rows)
+            p.features = pet.features
+            p.showsBadge = false
+            p.dir = Bool.random() ? 1 : -1
+            extras.append(p)
+        }
+        while pets.count > Prefs.count { extras.removeLast().remove() }
     }
 
     func buildMenu() {
@@ -466,6 +501,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let m = NSMenu()
         m.addItem(withTitle: pet.features.isEmpty ? "\(pet.cfg.name)에게 말 걸기" : "패널 열기 (\(pet.features.map { $0.title }.joined(separator: "·")))",
                   action: #selector(poke), keyEquivalent: "")
+        m.addItem(withTitle: "리모컨 열기", action: #selector(openRemote), keyEquivalent: "")
         m.addItem(.separator())
         for (t, v) in [("작게", 0.7), ("보통", 1.0), ("크게", 1.4)] {
             let i = NSMenuItem(title: "크기: \(t)", action: #selector(pickSize(_:)), keyEquivalent: "")
@@ -490,18 +526,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.addItem(.separator())
         m.addItem(withTitle: "\(pet.cfg.name) 종료", action: #selector(quit), keyEquivalent: "q")
         for i in m.items { i.target = self }
+        m.delegate = self
         status.menu = m
     }
+
+    /// 리모컨에서 바꾼 값도 메뉴 체크 표시에 맞춘다
+    func menuWillOpen(_ m: NSMenu) {
+        for i in m.items {
+            if i.action == #selector(pickSize(_:)) { i.state = abs(Prefs.sizeFactor - (i.representedObject as! Double)) < 0.01 ? .on : .off }
+            if i.action == #selector(pickSpeed(_:)) { i.state = abs(Prefs.speed - (i.representedObject as! Double)) < 0.01 ? .on : .off }
+            if i.action == #selector(toggleSleep(_:)) { i.state = Prefs.sleepWhileWorking ? .on : .off }
+        }
+    }
+
+    /// 바탕화면 리모컨이 여는 desktoppet://remote
+    func application(_ application: NSApplication, open urls: [URL]) { DispatchQueue.main.async { self.openRemote() } }
 
     private func check(_ sender: NSMenuItem, group: Selector) {
         sender.menu?.items.filter { $0.action == group }.forEach { $0.state = $0 == sender ? .on : .off }
     }
 
+    @objc func openRemote() { remoteOpen = true; remote.show() }
     @objc func poke() { pet.clicked() }
     @objc func pickSize(_ s: NSMenuItem) {
         Prefs.sizeFactor = s.representedObject as? Double ?? 1
         check(s, group: #selector(pickSize(_:)))
-        pet.resize()
+        pets.forEach { $0.resize() }
     }
     @objc func pickSpeed(_ s: NSMenuItem) {
         Prefs.speed = s.representedObject as? Double ?? 1

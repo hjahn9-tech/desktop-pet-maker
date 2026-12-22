@@ -3,6 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Xcode 없이 명령줄 도구만 있으면 SDK 27 의 SwiftUI @State 매크로를 못 쓴다 → 26.5 SDK 로 빌드
+OLD_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
+if [[ "$(xcode-select -p)" == *CommandLineTools* && -d "$OLD_SDK" ]]; then export SDKROOT="$OLD_SDK"; fi
 swift build -c release
 APP="build/다마고치 메이커.app"
 rm -rf build && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -32,7 +35,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>PetMaker</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.2.0</string>
+  <key>CFBundleShortVersionString</key><string>0.3.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>

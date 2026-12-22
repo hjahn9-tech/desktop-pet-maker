@@ -15,7 +15,7 @@ struct MakeOptions {
     var tolerance = 40.0          // 배경색과 얼마나 비슷하면 지울지 (0~120)
     var outline = true            // 도트 스타일 외곽선
     var facing = "right"          // 원본 그림이 보는 방향
-    var cell: Int { style == .pixel ? pixelSize : 160 }
+    var cell: Int { style == .pixel ? pixelSize : 320 }
 }
 
 // MARK: - RGBA 비트맵

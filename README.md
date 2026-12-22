@@ -33,6 +33,8 @@
 
 - 화면 아래를 걸어 다니고, **끌어서** 위치를 옮길 수 있습니다.
 - 메뉴바 아이콘에서 바꿀 수 있는 것: 크기(작게/보통/크게), 걷는 속도, 작업 중 잠자기, **로그인할 때 자동으로 켜기**, 종료.
+- **리모컨**: 메뉴바 → `리모컨 열기`에서 마리 수(1~10), 크기, 걷는 속도, 돌아다니기, 작업 중 잠자기를 바꿉니다.
+  바탕화면 아이콘으로 두려면 소스 폴더에서 `tools/make_remote.sh ~/Applications/이름.app`을 실행하세요.
 - 여러 마리를 만들어 동시에 띄울 수 있습니다 (이름마다 다른 앱).
 - 다른 맥으로 `이름.app`만 복사해도 그대로 동작합니다. 추가 설치가 필요 없습니다.
 
@@ -101,8 +103,10 @@ Sources/
     AppBuilder.swift  이름.app 조립 (PetRuntime + sheet.png + pet.json + 아이콘)
     MakerUI.swift     메이커 창 (SwiftUI)
   PetRuntime/    만들어진 다마고치 앱의 엔진 (sheet.png·pet.json 을 읽어 화면에 띄움)
+    Remote.swift      리모컨 창
     Features/         기능 플러그인 (오늘 일정·지메일·AI 사용량) ← 새 기능은 여기에
 tools/google_login.py 지메일 기능용 구글 로그인
+tools/make_remote.sh  바탕화면 리모컨 아이콘 만들기
 docs/EXTENDING.md     나만의 기능 넣기 가이드
 examples/mochi.png    예시 캐릭터 「모찌」
 ```
