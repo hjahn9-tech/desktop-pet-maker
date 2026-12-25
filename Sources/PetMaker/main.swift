@@ -11,7 +11,8 @@ func runCLI(_ args: [String]) -> Int32 {
         guard let i = args.firstIndex(of: key), i + 1 < args.count else { return nil }
         return args[i + 1]
     }
-    let valueFlags: Set<String> = ["--name", "--style", "--size", "--facing", "--tolerance", "--say", "--out", "--sheet", "--features"]
+    let valueFlags: Set<String> = ["--name", "--style", "--size", "--facing", "--tolerance", "--say", "--out", "--sheet", "--features",
+                                   "--friend", "--friend-say", "--home", "--sleep"]
     var input: String?
     var k = 0
     while k < args.count {
@@ -35,7 +36,12 @@ func runCLI(_ args: [String]) -> Int32 {
     let name = value("--name") ?? url.deletingPathExtension().lastPathComponent
     let msgs = (value("--say") ?? "안녕!|오늘도 화이팅|잠깐 쉬었다 할까?").split(separator: "|").map(String.init)
     do {
-        let r = try SpriteGen.make(img, o)
+        var sleep: CGImage?
+        if let p = value("--sleep") {
+            sleep = SpriteGen.load(URL(fileURLWithPath: p))
+            if sleep == nil { print("자는 그림을 읽지 못했습니다: \(p)"); return 1 }
+        }
+        let r = try SpriteGen.make(img, o, sleep: sleep)
         if let sheet = value("--sheet") {
             try r.sheetPNG.write(to: URL(fileURLWithPath: sheet))
             print("시트: \(sheet)")
@@ -44,7 +50,10 @@ func runCLI(_ args: [String]) -> Int32 {
         if value("--sheet") == nil || args.contains("--out") {
             try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
             let feats = (value("--features") ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            let app = try AppBuilder.build(name: name, result: r, options: o, messages: msgs, features: feats, into: out)
+            let app = try AppBuilder.build(name: name, result: r, options: o, messages: msgs, features: feats,
+                                           friend: value("--friend"),
+                                           friendMessages: (value("--friend-say") ?? "반가워!|또 만났네!").split(separator: "|").map(String.init),
+                                           home: value("--home"), into: out)
             print("완성: \(app.path)")
         }
         return 0

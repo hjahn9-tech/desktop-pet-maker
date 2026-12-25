@@ -148,7 +148,7 @@ enum SpriteGen {
 
     static let heart = ["01010", "11111", "11111", "01110", "00100"]
     static let zBig = ["11111", "00010", "00100", "01000", "11111"]
-    static let zSmall = ["111", "010", "111"]
+    static let zSmall = ["1111", "0010", "0100", "1111"]
     static let spark = ["00100", "00100", "11011", "00100", "00100"]
 
     static func stamp(_ ctx: CGContext, _ pat: [String], _ ox: Int, _ oy: Int, _ hex: UInt32, cell: Int) {
@@ -184,8 +184,29 @@ enum SpriteGen {
          Pose(dy: 3, fx: [("heart", 2, 3), ("heart", 57, 8)])],
         // 잠: 납작 + 살짝 어둡게 + Zzz
         [Pose(sx: 1.06, sy: 0.86, tint: 0.16, fx: [("z", 54, 14)]),
+         Pose(sx: 1.07, sy: 0.84, tint: 0.16, fx: [("z", 55, 11), ("Z", 57, 2)]),
+         Pose(sx: 1.06, sy: 0.86, tint: 0.16, fx: [("z", 54, 14)]),
          Pose(sx: 1.07, sy: 0.84, tint: 0.16, fx: [("z", 55, 11), ("Z", 57, 2)])],
     ]
+
+    /// 자는 그림이 따로 있을 때: 배가 천천히 오르내리며 숨 쉬고, Zzz 가 떠오른다
+    static let sleepPoses = [
+        Pose(),
+        Pose(sx: 1.005, sy: 1.02, fx: [("z", 46, 20)]),
+        Pose(sx: 1.01, sy: 1.04, fx: [("z", 48, 15), ("Z", 53, 5)]),
+        Pose(sx: 1.005, sy: 1.02, fx: [("Z", 55, 2)]),
+    ]
+
+    /// 「원본 그대로」용: 늘이거나 누르거나 어둡게 하지 않고, 위치·기울기·효과만 바꾼다
+    static let smoothPoses: [[Pose]] = poses.enumerated().map { r, row in
+        row.enumerated().map { c, p in
+            var q = p
+            q.sx = 1; q.sy = 1; q.tint = 0
+            if r == 0 { q.dy = c % 2 == 0 ? 0 : 0.7 }      // 기본: 살짝 들썩
+            if r == 3 { q.rot = c % 2 == 0 ? -2 : -3 }          // 잠: 살짝 기대어 Zzz
+            return q
+        }
+    }
 
     static func frame(_ base: CGImage, w: Int, h: Int, pose p: Pose, cell: Int, pixel: Bool) -> CGImage {
         let ctx = Bitmap.context(cell, cell)
@@ -234,7 +255,7 @@ enum SpriteGen {
         return CGImageSourceCreateImageAtIndex(src, 0, nil)
     }
 
-    static func make(_ source: CGImage, _ o: MakeOptions) throws -> Result {
+    static func make(_ source: CGImage, _ o: MakeOptions, sleep: CGImage? = nil) throws -> Result {
         var b = Bitmap(source)
         if o.removeBackground { removeBackground(&b, tolerance: o.tolerance) }
         guard let char = trim(b) else { throw Failure.empty }
@@ -247,7 +268,17 @@ enum SpriteGen {
             base = pixelize(char, w: iw, h: ih, outline: o.outline)
             w = base.width; h = base.height
         }
-        let rows = poses.map { row in row.map { frame(base, w: w, h: h, pose: $0, cell: cell, pixel: pixel) } }
+        var rows = (pixel ? poses : smoothPoses).map { row in row.map { frame(base, w: w, h: h, pose: $0, cell: cell, pixel: pixel) } }
+        if let sleep = sleep {
+            var sb = Bitmap(sleep)
+            if o.removeBackground { removeBackground(&sb, tolerance: o.tolerance) }
+            guard let curled = trim(sb) else { throw Failure.empty }
+            let inset = pixel && o.outline ? 1 : 0
+            var (sw, sh) = fit(curled, cell: cell, inset: inset)
+            var img = curled
+            if pixel { img = pixelize(curled, w: sw, h: sh, outline: o.outline); sw = img.width; sh = img.height }
+            rows[3] = sleepPoses.map { frame(img, w: sw, h: sh, pose: $0, cell: cell, pixel: pixel) }
+        }
         // 시트: 4칸 × 4줄, 0줄이 맨 위
         let sheet = Bitmap.context(cell * 4, cell * 4)
         for (r, row) in rows.enumerated() {

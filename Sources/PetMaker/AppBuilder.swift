@@ -62,7 +62,8 @@ enum AppBuilder {
 
     @discardableResult
     static func build(name: String, result r: SpriteGen.Result, options o: MakeOptions,
-                      messages: [String], features: [String] = [], into dir: URL) throws -> URL {
+                      messages: [String], features: [String] = [], friend: String? = nil,
+                      friendMessages: [String] = [], home: String? = nil, into dir: URL) throws -> URL {
         guard let runtime = runtimeURL else { throw Failure.noRuntime }
         let fm = FileManager.default
         let safe = name.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespaces)
@@ -81,7 +82,7 @@ enum AppBuilder {
         try r.sheetPNG.write(to: res.appendingPathComponent("sheet.png"))
 
         let pixel = o.style == .pixel
-        let cfg: [String: Any] = [
+        var cfg: [String: Any] = [
             "name": safe.isEmpty ? "다마고치" : safe,
             "cell": r.cell,
             "smooth": !pixel,
@@ -90,6 +91,11 @@ enum AppBuilder {
             "messages": messages,
             "features": features,
         ]
+        if let friend = friend {
+            cfg["friend"] = "local.desktoppet." + slug(friend)
+            cfg["friendMessages"] = friendMessages
+        }
+        if let home = home { cfg["home"] = home }
         try JSONSerialization.data(withJSONObject: cfg, options: [.prettyPrinted, .sortedKeys])
             .write(to: res.appendingPathComponent("pet.json"))
         writeIcon(r.character, pixel: pixel, to: res.appendingPathComponent("AppIcon.icns"))

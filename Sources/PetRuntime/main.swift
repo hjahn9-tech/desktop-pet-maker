@@ -13,11 +13,16 @@ struct PetConfig: Decodable {
     var displaySize: Double      // 화면에 보일 기본 크기(pt)
     var messages: [String]       // 클릭했을 때 말풍선 문구
     var features: [String]?      // 켤 기능 이름들 (Features/Feature.swift 의 featureRegistry)
+    var friend: String?          // 만나면 반가워할 다마고치의 번들 ID (Friend.swift)
+    var friendMessages: [String]?   // 친구를 만났을 때 말풍선
+    var home: String?            // 주로 머무는 쪽: left / right / center (없으면 화면 전체). 작업 중엔 그 자리에서 잔다
+
+    var centered: Bool { home == "center" }
 }
 
 enum Anim: Int, CaseIterable {
     case idle, walk, happy, sleep
-    var frames: Int { [4, 4, 4, 2][rawValue] }
+    var frames: Int { [4, 4, 4, 4][rawValue] }
     var interval: Double { [0.40, 0.13, 0.14, 0.70][rawValue] }
 }
 
@@ -34,6 +39,11 @@ final class Prefs {
         set { d.set(newValue, forKey: "speed") }
     }
     static var walk: Bool { d.object(forKey: "walk") as? Bool ?? true }   // 리모컨에서 바꿈
+    /// 리모컨에서 바꾼 이름 (없거나 비었으면 nil)
+    static var name: String? {
+        let n = (d.string(forKey: "name") ?? "").trimmingCharacters(in: .whitespaces)
+        return n.isEmpty ? nil : n
+    }
     static var count: Int { min(max(d.object(forKey: "count") as? Int ?? 1, 1), 10) }   // 마리 수
     static var sleepWhileWorking: Bool {
         get { d.object(forKey: "sleepWhileWorking") as? Bool ?? true }
@@ -276,14 +286,25 @@ final class Pet {
     let popover = NSPopover()
     let badge = Badge()
     private var lastBadge: String?
+    var friend: Friend?           // 첫째만 가진다
+    var slot: CGFloat = 0         // center 일 때 여러 마리를 나란히 세우는 자리 (가운데가 0)
+    var hidden = false {          // 전체화면 동영상을 볼 때
+        didSet {
+            guard hidden != oldValue else { return }
+            if hidden { popover.performClose(nil) }
+            for w in [window, bubble.window, badge.window] { w.alphaValue = hidden ? 0 : 1 }
+            for w in [window, badge.window] { w.ignoresMouseEvents = hidden }
+        }
+    }
+    var resting = false           // 작업 중이라 제자리(home)로 가서 자는 중
 
-    var size: CGFloat { CGFloat(cfg.displaySize * Prefs.sizeFactor) }
+    var size: CGFloat { CGFloat((cfg.displaySize * Prefs.sizeFactor).rounded()) }
     var screen: NSRect { (window.screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame }
 
     init(cfg: PetConfig, rows: [[CGImage]]) {
         self.cfg = cfg
         self.rows = rows
-        let sz = CGFloat(cfg.displaySize * Prefs.sizeFactor)
+        let sz = CGFloat((cfg.displaySize * Prefs.sizeFactor).rounded())
         window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: sz, height: sz),
                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.isOpaque = false
@@ -299,9 +320,32 @@ final class Pet {
         view.onDrag = { [weak self] nx in self?.dragging = true; self?.x = nx; self?.place() }
         view.onDragEnd = { [weak self] in self?.dragging = false; self?.set(.idle, 0.6) }
         x = screen.minX + screen.width * CGFloat.random(in: 0.2...0.8)
+        if cfg.centered { x = screen.midX - size / 2 }
+        else if cfg.home != nil { x = cfg.home == "left" ? screen.minX : screen.maxX }   // place() 가 화면 안으로 맞춘다
         place()
         window.orderFrontRegardless()
     }
+
+    /// 걸어 다닐 범위(x). 친구와 만날 시간이면 화면 가운데 한 점.
+    var range: ClosedRange<CGFloat> {
+        let s = screen, end = max(s.minX, s.maxX - size)
+        guard let home = cfg.home else { return s.minX...end }
+        if cfg.centered {
+            let spot = min(max(s.midX - size / 2 + slot * size, s.minX), end)
+            let room = resting ? 0 : s.width * 0.25          // 평소엔 화면 가운데 절반을 돌아다닌다
+            return max(spot - room, s.minX)...min(spot + room, end)
+        }
+        let left = home == "left"
+        if resting { return left ? s.minX...s.minX : end...end }
+        if meeting {
+            // 정중앙에 있는 다마고치와 겹치지 않게 그 옆에서
+            let spot = s.midX - size / 2 + (Friend.meetingSide * 1.7 + (left ? -0.45 : 0.45)) * size
+            return spot...spot
+        }
+        let room = min(s.width * 0.25, end - s.minX)
+        return left ? s.minX...(s.minX + room) : (end - room)...end
+    }
+    var meeting: Bool { !resting && friend?.isHere == true && Friend.meetingTime }
 
     func place() {
         let s = screen
@@ -329,6 +373,7 @@ final class Pet {
 
     /// 원본 그림의 방향을 고려해, 지금 걷는 방향으로 보이게 뒤집을지
     var flipped: Bool {
+        if anim == .sleep { return false }     // Zzz 글자가 뒤집히지 않게
         switch cfg.facing {
         case "left": return dir > 0
         case "front": return false
@@ -357,6 +402,13 @@ final class Pet {
         if let m = cfg.messages.filter({ !$0.isEmpty }).randomElement() { bubble.say(m, above: window.frame) }
     }
 
+    /// 친구를 만났을 때: 마주 보고 폴짝
+    func meet(toward d: CGFloat) {
+        dir = d
+        set(.happy, 3)
+        if let m = cfg.friendMessages?.randomElement() { bubble.say(m, above: window.frame) }
+    }
+
     /// 기능이 알려 줄 게 있으면 폴짝 뛰며 말풍선
     func notify(_ text: String) {
         set(.happy, 1.4)
@@ -374,17 +426,31 @@ final class Pet {
         badge.update(t, anchor: NSPoint(x: x + size / 2, y: screen.minY + size * head))
     }
 
-    func tick(dt: Double, working: Bool, justStopped: Bool) {
+    func tick(dt: Double, working: Bool) {
+        if window.frame.width != size { resize() }     // 리모컨은 다른 앱일 수도 있어 설정값을 보고 맞춘다
         bubble.tick()
         updateBadge()
+        if let f = friend {
+            f.tellPosition(mid: window.frame.midX, width: size)
+            if !dragging, !popover.isShown, let d = f.justMet(mid: window.frame.midX, width: size) { meet(toward: d) }
+        }
+        resting = working && cfg.home != nil
+        let r = range
+        let away = x < r.lowerBound || x > r.upperBound
         let reacting = anim == .happy && Date() < until
         if dragging || reacting || popover.isShown {
             // 반응·드래그 중에는 그대로
-        } else if working {
+        } else if working && !away {
             if anim != .sleep { set(.sleep, 1e9) }
-        } else if justStopped {
+        } else if anim == .sleep {   // 작업이 끝났거나 리모컨이 열려서 깨어남
             set(.idle, 1.0)
-        } else if !Prefs.walk {
+        } else if !Prefs.walk && !resting {
+            if anim != .idle { set(.idle, 1.0) }
+        } else if away {   // 집이나 만날 곳으로 가는 중
+            dir = x < r.lowerBound ? 1 : -1
+            if anim != .walk { set(.walk, 1) }
+        } else if meeting {                                // 도착해서 친구 쪽을 보고 기다림
+            dir = cfg.home == "left" ? 1 : -1
             if anim != .idle { set(.idle, 1.0) }
         } else if Date() > until {
             if anim == .walk && Double.random(in: 0...1) < 0.35 {
@@ -395,10 +461,10 @@ final class Pet {
             }
         }
         if anim == .walk && !dragging {
-            x += dir * 0.35 * size * CGFloat(Prefs.speed) * CGFloat(dt)
-            let s = screen
-            if x >= s.maxX - size { x = s.maxX - size; dir = -1 }
-            if x <= s.minX { x = s.minX; dir = 1 }
+            let old = x
+            x += dir * 0.35 * size * CGFloat(Prefs.speed) * CGFloat(dt) * (resting ? 4 : 1)   // 작업을 시작하면 얼른 비켜 준다
+            if old <= r.upperBound && x >= r.upperBound { x = r.upperBound; dir = -1 }
+            else if old >= r.lowerBound && x <= r.lowerBound { x = r.lowerBound; dir = 1 }
             place()
         }
         clock += dt
@@ -415,10 +481,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var extras: [Pet] = []        // 리모컨에서 늘린 나머지
     var pets: [Pet] { [pet] + extras }
     var status: NSStatusItem!
-    lazy var remote = Remote(face: pet.rows[0][0], name: pet.cfg.name,
-                             onResize: { [weak self] in self?.pets.forEach { $0.resize() } },
-                             onPoke: { [weak self] in self?.pets.forEach { $0.greet() } })
-    var remoteOpen = false
+    lazy var remote = Remote()
+    var awakeUntil = Date.distantPast     // 리모컨이 열려 있는 동안엔 깨어 있기
     var last = CACurrentMediaTime()
     var working = true
 
@@ -451,12 +515,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 for f in p.features { if let msg = f.takeAttention() { p.notify(msg); break } }
             }
         }
+        if let id = cfg.friend {
+            pet.friend = Friend(id: id)
+        }
+        let center = DistributedNotificationCenter.default()
+        center.addObserver(forName: Remote.poke, object: Friend.me, queue: .main) { [weak self] _ in self?.pets.forEach { $0.greet() } }
+        center.addObserver(forName: Remote.awake, object: Member.folder.path, queue: .main) { [weak self] _ in
+            self?.awakeUntil = Date().addingTimeInterval(3)
+        }
         buildMenu()
         if CommandLine.arguments.contains("--badge-demo") {   // 확인용: ❗ 말풍선 모양 미리보기
             pet.features.append(DemoBadgeFeature())
         }
         if CommandLine.arguments.contains("--open-panel") {   // 확인용: 시작 3초 뒤 클릭한 것처럼
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.pet.clicked() }
+        }
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let s = self, let screen = s.pet.window.screen ?? NSScreen.main else { return }
+            // 한 번 숨으면 영상을 멈춰도 전체화면이 끝날 때까지 숨어 있는다
+            let hide = (s.pet.hidden || Fullscreen.videoPlaying) && Fullscreen.covers(screen)
+            s.pets.forEach { $0.hidden = hide }
         }
         let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
@@ -471,12 +549,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let now = CACurrentMediaTime()
         let dt = min(0.1, now - last)
         last = now
-        let was = working
         let idle = idleSeconds
         if working, idle >= 5 { working = false } else if !working, idle < 1 { working = true }
-        let sleepy = Prefs.sleepWhileWorking && !(remoteOpen && remote.isOpen)   // 리모컨으로 바꾸는 동안엔 깨어 있기
+        let sleepy = Prefs.sleepWhileWorking && Date() > awakeUntil
         syncCount()
-        for p in pets { p.tick(dt: dt, working: sleepy && working, justStopped: sleepy && was && !working) }
+        for p in pets { p.tick(dt: dt, working: sleepy && working) }
     }
 
     /// 설정한 마리 수에 맞춰 늘리거나 줄인다
@@ -489,6 +566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             extras.append(p)
         }
         while pets.count > Prefs.count { extras.removeLast().remove() }
+        for (i, p) in pets.enumerated() { p.slot = CGFloat(i) - CGFloat(pets.count - 1) / 2 }
     }
 
     func buildMenu() {
@@ -532,7 +610,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 리모컨에서 바꾼 값도 메뉴 체크 표시에 맞춘다
     func menuWillOpen(_ m: NSMenu) {
+        let name = Prefs.name ?? pet.cfg.name
         for i in m.items {
+            if i.action == #selector(poke), pet.features.isEmpty { i.title = "\(name)에게 말 걸기" }
+            if i.action == #selector(quit) { i.title = "\(name) 종료" }
             if i.action == #selector(pickSize(_:)) { i.state = abs(Prefs.sizeFactor - (i.representedObject as! Double)) < 0.01 ? .on : .off }
             if i.action == #selector(pickSpeed(_:)) { i.state = abs(Prefs.speed - (i.representedObject as! Double)) < 0.01 ? .on : .off }
             if i.action == #selector(toggleSleep(_:)) { i.state = Prefs.sleepWhileWorking ? .on : .off }
@@ -546,12 +627,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sender.menu?.items.filter { $0.action == group }.forEach { $0.state = $0 == sender ? .on : .off }
     }
 
-    @objc func openRemote() { remoteOpen = true; remote.show() }
+    @objc func openRemote() { remote.show() }
     @objc func poke() { pet.clicked() }
     @objc func pickSize(_ s: NSMenuItem) {
         Prefs.sizeFactor = s.representedObject as? Double ?? 1
         check(s, group: #selector(pickSize(_:)))
-        pets.forEach { $0.resize() }
+        if let f = pet.cfg.friend { Member.store(f).set(Prefs.sizeFactor, forKey: "size") }   // 친구끼리는 늘 같은 크기
     }
     @objc func pickSpeed(_ s: NSMenuItem) {
         Prefs.speed = s.representedObject as? Double ?? 1
